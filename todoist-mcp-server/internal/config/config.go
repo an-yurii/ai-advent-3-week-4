@@ -13,6 +13,9 @@ type Config struct {
 	LogFormat      string
 	MaxRetries     int
 	RequestTimeout time.Duration
+	ServerMode     string
+	HTTPPort       int
+	HTTPHost       string
 }
 
 // Load loads configuration from environment variables
@@ -23,6 +26,9 @@ func Load() *Config {
 		LogFormat:      getEnv("LOG_FORMAT", "json"),
 		MaxRetries:     getEnvAsInt("MAX_RETRIES", 3),
 		RequestTimeout: getEnvAsDuration("REQUEST_TIMEOUT", 30*time.Second),
+		ServerMode:     getEnv("SERVER_MODE", "stdio"),
+		HTTPPort:       getEnvAsInt("HTTP_PORT", 8080),
+		HTTPHost:       getEnv("HTTP_HOST", "0.0.0.0"),
 	}
 }
 

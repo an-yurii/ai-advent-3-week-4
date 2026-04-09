@@ -23,7 +23,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o todoist-mcp-serve
 FROM alpine:latest
 
 # Install runtime dependencies and create non-root user
-RUN apk --no-cache add ca-certificates tzdata && \
+RUN apk --no-cache add ca-certificates tzdata curl && \
     adduser -D -g '' appuser
 
 # Create app directory

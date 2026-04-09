@@ -41,8 +41,20 @@ func main() {
 		cancel()
 	}()
 
-	// Run server
-	if err := server.Run(ctx); err != nil {
+	// Run server in appropriate mode
+	var err error
+	switch cfg.ServerMode {
+	case "http":
+		log.Printf("Starting server in HTTP mode on %s:%d", cfg.HTTPHost, cfg.HTTPPort)
+		err = server.RunHTTP(ctx)
+	case "stdio":
+		log.Println("Starting server in stdio mode")
+		err = server.Run(ctx)
+	default:
+		log.Fatalf("Invalid server mode: %s. Supported modes: stdio, http", cfg.ServerMode)
+	}
+
+	if err != nil {
 		log.Fatalf("Server error: %v", err)
 	}
 

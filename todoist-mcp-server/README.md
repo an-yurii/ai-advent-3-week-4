@@ -61,6 +61,63 @@ docker run --rm -e TODOIST_API_TOKEN=your_token todoist-mcp-server
 | `LOG_FORMAT` | Log format (json, text) | `json` | No |
 | `MAX_RETRIES` | Maximum retry attempts for API calls | `3` | No |
 | `REQUEST_TIMEOUT` | Timeout for API requests | `30s` | No |
+| `SERVER_MODE` | Server mode: `stdio` (stdin/stdout) or `http` (HTTP server) | `stdio` | No |
+| `HTTP_PORT` | Port for HTTP server (if SERVER_MODE=http) | `8080` | No |
+| `HTTP_HOST` | Host for HTTP server (if SERVER_MODE=http) | `0.0.0.0` | No |
+
+## HTTP Server Mode
+
+The MCP server can run in HTTP mode, allowing remote connections via JSON-RPC over HTTP. This is useful for integrating with clients that support HTTP-based MCP servers.
+
+### Starting HTTP Server
+
+Set the `SERVER_MODE` environment variable to `http` and specify the port and host:
+
+```bash
+export SERVER_MODE=http
+export HTTP_PORT=8080
+export HTTP_HOST=0.0.0.0
+export TODOIST_API_TOKEN=your_token_here
+
+# Run the server
+go run ./cmd/server
+```
+
+Or using Docker:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e SERVER_MODE=http \
+  -e HTTP_PORT=8080 \
+  -e HTTP_HOST=0.0.0.0 \
+  -e TODOIST_API_TOKEN=your_token_here \
+  todoist-mcp-server
+```
+
+### Endpoints
+
+- `POST /` - JSON-RPC endpoint for MCP protocol
+- `GET /health` - Health check endpoint returns `{"status":"ok"}`
+
+### Example JSON-RPC Request
+
+```bash
+curl -X POST http://localhost:8080/ \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "list_projects",
+      "arguments": {}
+    }
+  }'
+```
+
+### MCP Client Configuration for HTTP
+
+For clients that support HTTP MCP servers (like custom integrations), you can configure them to connect to `http://localhost:8080`.
 
 ## Available Tools
 

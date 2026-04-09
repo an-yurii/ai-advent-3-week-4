@@ -11,14 +11,19 @@ services:
       - LOG_FORMAT=${LOG_FORMAT:-json}
       - MAX_RETRIES=${MAX_RETRIES:-3}
       - REQUEST_TIMEOUT=${REQUEST_TIMEOUT:-30s}
+      - SERVER_MODE=${SERVER_MODE:-http}
+      - HTTP_PORT=${HTTP_PORT:-8080}
+      - HTTP_HOST=${HTTP_HOST:-0.0.0.0}
     env_file:
       - .env
-    # Since MCP uses stdio, we don't need ports exposed
-    # stdin_open and tty are needed for stdio communication
+    # Expose HTTP port when running in HTTP mode
+    ports:
+      - "${HTTP_PORT:-8080}:${HTTP_PORT:-8080}"
+    # stdin_open and tty are needed for stdio communication when in stdio mode
     stdin_open: true
     tty: true
     healthcheck:
-      test: ["CMD", "sh", "-c", "echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}' | /app/todoist-mcp-server | grep -q '\"result\"'"]
+      test: ["CMD", "sh", "-c", "if [ \"$SERVER_MODE\" = \"http\" ]; then curl -f http://localhost:${HTTP_PORT:-8080}/health >/dev/null 2>&1 || exit 1; else echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}' | /app/todoist-mcp-server | grep -q '\"result\"'; fi"]
       interval: 30s
       timeout: 10s
       retries: 3

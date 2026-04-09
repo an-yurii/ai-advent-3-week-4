@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sync"
 	"time"
@@ -77,9 +78,9 @@ func (s *Server) registerTools() {
 	s.logger.Info("Registered tools: list_projects, list_tasks")
 }
 
-// Run starts the MCP server
+// Run starts the MCP server in stdio mode
 func (s *Server) Run(ctx context.Context) error {
-	s.logger.Info("Starting Todoist MCP server")
+	s.logger.Info("Starting Todoist MCP server in stdio mode")
 
 	// Create a scanner for stdin
 	decoder := json.NewDecoder(os.Stdin)
@@ -125,6 +126,35 @@ func (s *Server) Run(ctx context.Context) error {
 			go s.handleMessage(msg, encoder)
 		}
 	}
+}
+
+// RunHTTP starts the MCP server in HTTP mode
+func (s *Server) RunHTTP(ctx context.Context) error {
+	s.logger.Info("Starting Todoist MCP server in HTTP mode")
+
+	// Create HTTP server
+	addr := fmt.Sprintf("%s:%d", s.config.HTTPHost, s.config.HTTPPort)
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: s.createHTTPHandler(),
+	}
+
+	// Start server in goroutine
+	go func() {
+		s.logger.Infof("HTTP server listening on %s", addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			s.logger.WithError(err).Error("HTTP server error")
+		}
+	}()
+
+	// Wait for context cancellation
+	<-ctx.Done()
+	s.logger.Info("Shutting down HTTP server")
+
+	// Graceful shutdown
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
 }
 
 // handleMessage processes a single JSON-RPC message
@@ -249,6 +279,45 @@ func (s *Server) sendError(encoder *json.Encoder, id interface{}, code int, mess
 	if err := encoder.Encode(response); err != nil {
 		s.logger.WithError(err).Error("Failed to encode error response")
 	}
+}
+
+// createHTTPHandler creates an HTTP handler for JSON-RPC requests
+func (s *Server) createHTTPHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleHTTPRequest)
+	mux.HandleFunc("/health", s.handleHealthCheck)
+	return mux
+}
+
+// handleHTTPRequest handles HTTP JSON-RPC requests
+func (s *Server) handleHTTPRequest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Decode request
+	var msg map[string]interface{}
+	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+		http.Error(w, "Invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	// Create response writer
+	w.Header().Set("Content-Type", "application/json")
+	encoder := json.NewEncoder(w)
+
+	// Handle message synchronously (since HTTP is request/response)
+	s.handleMessage(msg, encoder)
+}
+
+// handleHealthCheck handles health check requests
+func (s *Server) handleHealthCheck(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":    "ok",
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	})
 }
 
 // formatResult formats a result as JSON string
