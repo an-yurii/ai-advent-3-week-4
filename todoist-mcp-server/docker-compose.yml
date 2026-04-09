@@ -1,0 +1,30 @@
+services:
+  todoist-mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: todoist-mcp-server
+    restart: unless-stopped
+    environment:
+      - TODOIST_API_TOKEN=${TODOIST_API_TOKEN}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - LOG_FORMAT=${LOG_FORMAT:-json}
+      - MAX_RETRIES=${MAX_RETRIES:-3}
+      - REQUEST_TIMEOUT=${REQUEST_TIMEOUT:-30s}
+    env_file:
+      - .env
+    # Since MCP uses stdio, we don't need ports exposed
+    # stdin_open and tty are needed for stdio communication
+    stdin_open: true
+    tty: true
+    healthcheck:
+      test: ["CMD", "sh", "-c", "echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}' | /app/todoist-mcp-server | grep -q '\"result\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

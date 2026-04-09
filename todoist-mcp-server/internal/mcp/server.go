@@ -1,0 +1,261 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/sirupsen/logrus"
+
+	"todoist-mcp-server/internal/config"
+	"todoist-mcp-server/internal/todoist"
+)
+
+// Server represents an MCP server
+type Server struct {
+	todoistClient *todoist.Client
+	logger        *logrus.Logger
+	config        *config.Config
+	tools         map[string]ToolHandler
+	mu            sync.RWMutex
+}
+
+// ToolHandler is a function that handles a tool call
+type ToolHandler func(ctx context.Context, params json.RawMessage) (interface{}, error)
+
+// NewServer creates a new MCP server
+func NewServer(cfg *config.Config, todoistClient *todoist.Client) *Server {
+	logger := logrus.New()
+	logger.SetLevel(getLogLevel(cfg.LogLevel))
+
+	if cfg.LogFormat == "json" {
+		logger.SetFormatter(&logrus.JSONFormatter{
+			TimestampFormat: time.RFC3339,
+		})
+	} else {
+		logger.SetFormatter(&logrus.TextFormatter{
+			FullTimestamp:   true,
+			TimestampFormat: time.RFC3339,
+		})
+	}
+
+	s := &Server{
+		todoistClient: todoistClient,
+		logger:        logger,
+		config:        cfg,
+		tools:         make(map[string]ToolHandler),
+	}
+
+	s.registerTools()
+	return s
+}
+
+// getLogLevel converts string log level to logrus level
+func getLogLevel(level string) logrus.Level {
+	switch level {
+	case "debug":
+		return logrus.DebugLevel
+	case "info":
+		return logrus.InfoLevel
+	case "warn":
+		return logrus.WarnLevel
+	case "error":
+		return logrus.ErrorLevel
+	default:
+		return logrus.InfoLevel
+	}
+}
+
+// registerTools registers all available tools
+func (s *Server) registerTools() {
+	s.tools["list_projects"] = s.handleListProjects
+	s.tools["list_tasks"] = s.handleListTasks
+	s.logger.Info("Registered tools: list_projects, list_tasks")
+}
+
+// Run starts the MCP server
+func (s *Server) Run(ctx context.Context) error {
+	s.logger.Info("Starting Todoist MCP server")
+
+	// Create a scanner for stdin
+	decoder := json.NewDecoder(os.Stdin)
+	encoder := json.NewEncoder(os.Stdout)
+
+	// Send initialization response
+	initResponse := map[string]interface{}{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"result": map[string]interface{}{
+			"protocolVersion": "2024-11-05",
+			"capabilities": map[string]interface{}{
+				"tools": map[string]interface{}{},
+			},
+			"serverInfo": map[string]interface{}{
+				"name":    "todoist-mcp-server",
+				"version": "0.1.0",
+			},
+		},
+	}
+
+	if err := encoder.Encode(initResponse); err != nil {
+		return fmt.Errorf("failed to send initialization response: %w", err)
+	}
+
+	// Process messages
+	for {
+		select {
+		case <-ctx.Done():
+			s.logger.Info("Server shutting down")
+			return nil
+		default:
+			var msg map[string]interface{}
+			if err := decoder.Decode(&msg); err != nil {
+				if err == io.EOF {
+					s.logger.Info("EOF received, shutting down")
+					return nil
+				}
+				s.logger.WithError(err).Error("Failed to decode message")
+				continue
+			}
+
+			go s.handleMessage(msg, encoder)
+		}
+	}
+}
+
+// handleMessage processes a single JSON-RPC message
+func (s *Server) handleMessage(msg map[string]interface{}, encoder *json.Encoder) {
+	// Extract message ID
+	id, ok := msg["id"]
+	if !ok {
+		s.logger.Error("Message missing ID")
+		return
+	}
+
+	// Extract method
+	method, ok := msg["method"].(string)
+	if !ok {
+		s.sendError(encoder, id, -32600, "Invalid Request", "Method must be a string")
+		return
+	}
+
+	// Extract params
+	var params json.RawMessage
+	if paramsVal, ok := msg["params"]; ok {
+		paramsBytes, err := json.Marshal(paramsVal)
+		if err != nil {
+			s.sendError(encoder, id, -32600, "Invalid Request", "Invalid params")
+			return
+		}
+		params = paramsBytes
+	}
+
+	// Handle method
+	switch method {
+	case "tools/call":
+		s.handleToolCall(encoder, id, params)
+	case "ping":
+		s.handlePing(encoder, id)
+	default:
+		s.sendError(encoder, id, -32601, "Method not found", fmt.Sprintf("Method %s not found", method))
+	}
+}
+
+// handleToolCall handles a tool call request
+func (s *Server) handleToolCall(encoder *json.Encoder, id interface{}, params json.RawMessage) {
+	// Parse tool call request
+	var toolCall struct {
+		Name   string          `json:"name"`
+		Params json.RawMessage `json:"arguments"`
+	}
+
+	if err := json.Unmarshal(params, &toolCall); err != nil {
+		s.sendError(encoder, id, -32600, "Invalid Request", "Invalid tool call format")
+		return
+	}
+
+	// Find tool handler
+	s.mu.RLock()
+	handler, ok := s.tools[toolCall.Name]
+	s.mu.RUnlock()
+
+	if !ok {
+		s.sendError(encoder, id, -32601, "Tool not found", fmt.Sprintf("Tool %s not found", toolCall.Name))
+		return
+	}
+
+	// Execute tool handler
+	s.logger.WithField("tool", toolCall.Name).Info("Executing tool")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	result, err := handler(ctx, toolCall.Params)
+	if err != nil {
+		s.logger.WithError(err).WithField("tool", toolCall.Name).Error("Tool execution failed")
+		s.sendError(encoder, id, -32000, "Tool execution failed", err.Error())
+		return
+	}
+
+	// Send success response
+	response := map[string]interface{}{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"result": map[string]interface{}{
+			"content": []map[string]interface{}{
+				{
+					"type": "text",
+					"text": formatResult(result),
+				},
+			},
+		},
+	}
+
+	if err := encoder.Encode(response); err != nil {
+		s.logger.WithError(err).Error("Failed to encode response")
+	}
+}
+
+// handlePing handles a ping request
+func (s *Server) handlePing(encoder *json.Encoder, id interface{}) {
+	response := map[string]interface{}{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"result": map[string]interface{}{
+			"status": "ok",
+		},
+	}
+
+	if err := encoder.Encode(response); err != nil {
+		s.logger.WithError(err).Error("Failed to encode ping response")
+	}
+}
+
+// sendError sends an error response
+func (s *Server) sendError(encoder *json.Encoder, id interface{}, code int, message, data string) {
+	response := map[string]interface{}{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"error": map[string]interface{}{
+			"code":    code,
+			"message": message,
+			"data":    data,
+		},
+	}
+
+	if err := encoder.Encode(response); err != nil {
+		s.logger.WithError(err).Error("Failed to encode error response")
+	}
+}
+
+// formatResult formats a result as JSON string
+func formatResult(result interface{}) string {
+	bytes, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return fmt.Sprintf("{\"error\": \"Failed to format result: %v\"}", err)
+	}
+	return string(bytes)
+}
