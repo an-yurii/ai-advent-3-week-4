@@ -1,18 +1,19 @@
 package auth
 
 import (
-	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
 )
 
 // TokenManager manages OAuth2 tokens for Gigachat API
@@ -91,18 +92,63 @@ func (tm *OAuth2TokenManager) GetToken() (string, error) {
 
 // RefreshToken acquires a new access token
 func (tm *OAuth2TokenManager) RefreshToken() error {
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, tm.httpClient)
+	// Generate RqUID (UUIDv4) - using simple random generation for now
+	rqUID := generateRqUID()
 
-	// Use client credentials flow
-	clientConfig := clientcredentials.Config{
-		ClientID:     tm.config.ClientID,
-		ClientSecret: tm.config.ClientSecret,
-		TokenURL:     tm.tokenURL,
+	// Create Basic Auth header - client secret is already base64 encoded
+	authHeader := tm.config.ClientSecret
+
+	// Prepare form data
+	data := url.Values{}
+	data.Set("scope", "GIGACHAT_API_PERS") // Default scope, could be configurable
+
+	// Create request
+	req, err := http.NewRequest("POST", tm.tokenURL, strings.NewReader(data.Encode()))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
 	}
 
-	token, err := clientConfig.Token(ctx)
+	// Set headers
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Authorization", "Basic "+authHeader)
+	req.Header.Set("RqUID", rqUID)
+	req.Header.Set("Accept", "application/json")
+
+	// Send request
+	resp, err := tm.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to acquire token: %w", err)
+		return fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	// Check response status
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("authentication failed: %s: %s", resp.Status, string(body))
+	}
+
+	// Parse response
+	var tokenResp struct {
+		AccessToken string `json:"access_token"`
+		ExpiresAt   int64  `json:"expires_at"`
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("failed to read response: %w", err)
+	}
+
+	if err := json.Unmarshal(body, &tokenResp); err != nil {
+		return fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	// Convert expires_at (milliseconds) to time.Time
+	expiry := time.UnixMilli(tokenResp.ExpiresAt)
+
+	token := &oauth2.Token{
+		AccessToken: tokenResp.AccessToken,
+		TokenType:   "Bearer",
+		Expiry:      expiry,
 	}
 
 	tm.mu.Lock()
@@ -184,6 +230,30 @@ func (tm *OAuth2TokenManager) saveTokenToCache(token *oauth2.Token) error {
 	}
 
 	return os.WriteFile(expandedPath, data, 0600)
+}
+
+// generateRqUID generates a UUIDv4 string
+func generateRqUID() string {
+	// UUIDv4: 16 random bytes
+	bytes := make([]byte, 16)
+	_, err := rand.Read(bytes)
+	if err != nil {
+		// Fallback to timestamp-based pseudo-random if crypto/rand fails
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+
+	// Set version bits (version 4)
+	bytes[6] = (bytes[6] & 0x0f) | 0x40
+	// Set variant bits (RFC 4122)
+	bytes[8] = (bytes[8] & 0x3f) | 0x80
+
+	// Format as UUID
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
+		bytes[0:4],
+		bytes[4:6],
+		bytes[6:8],
+		bytes[8:10],
+		bytes[10:16])
 }
 
 // expandPath expands ~ to home directory

@@ -88,7 +88,7 @@ func (c *GigachatClient) ChatCompletion(systemPrompt, userQuery string) (string,
 		SetBody(request).
 		SetResult(&ChatCompletionResponse{}).
 		SetError(&ErrorResponse{}).
-		Post(c.baseURL + "/v1/chat/completions")
+		Post(c.baseURL + "/chat/completions")
 
 	if err != nil {
 		return "", NewAPIError(ErrorTypeNetwork, "network error", "network_error", 0, err)
