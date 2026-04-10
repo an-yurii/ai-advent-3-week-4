@@ -44,7 +44,7 @@ func Load() *Config {
 		ClientSecret: getEnv("GIGACHAT_CLIENT_SECRET", ""),
 
 		// API
-		APIBaseURL: getEnv("GIGACHAT_API_BASE_URL", "https://api.gigachat.ai"),
+		APIBaseURL: getEnv("GIGACHAT_API_BASE_URL", "https://gigachat.devices.sberbank.ru/api/v1"),
 
 		// Token management
 		TokenRefreshInterval: getEnvAsDuration("GIGACHAT_TOKEN_REFRESH_INTERVAL", 55*time.Minute),

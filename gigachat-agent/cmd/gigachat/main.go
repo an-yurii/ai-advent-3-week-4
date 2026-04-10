@@ -83,10 +83,12 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 
 	// Initialize token manager
+	// Gigachat uses a separate authentication endpoint
+	tokenURL := "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 	tokenManager := auth.NewTokenManager(
 		cfg.ClientID,
 		cfg.ClientSecret,
-		cfg.APIBaseURL+"/oauth/token",
+		tokenURL,
 		cfg.TokenCachePath,
 	)
 
