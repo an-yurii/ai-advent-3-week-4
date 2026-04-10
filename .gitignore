@@ -1,3 +1,4 @@
 .env
 /plans
 system-prompt.txt
+bin/
