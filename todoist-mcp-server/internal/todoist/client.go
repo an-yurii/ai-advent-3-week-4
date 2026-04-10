@@ -24,7 +24,7 @@ type ClientOption func(*Client)
 // NewClient creates a new Todoist API client
 func NewClient(token string, options ...ClientOption) *Client {
 	client := resty.New()
-	client.SetBaseURL("https://api.todoist.com/rest/v2")
+	client.SetBaseURL("https://api.todoist.com/api/v1")
 	client.SetAuthToken(token)
 	client.SetHeader("Content-Type", "application/json")
 	client.SetTimeout(30 * time.Second)
@@ -42,7 +42,7 @@ func NewClient(token string, options ...ClientOption) *Client {
 		restyClient: client,
 		token:       token,
 		logger:      logrus.New(),
-		baseURL:     "https://api.todoist.com/rest/v2",
+		baseURL:     "https://api.todoist.com/api/v1",
 	}
 
 	// Apply options
@@ -77,11 +77,11 @@ func (c *Client) SetBaseURL(url string) {
 func (c *Client) GetProjects(ctx context.Context) ([]Project, error) {
 	c.logger.Debug("Fetching projects from Todoist")
 
-	var projects []Project
+	var response ProjectsResponse
 
 	resp, err := c.restyClient.R().
 		SetContext(ctx).
-		SetResult(&projects).
+		SetResult(&response).
 		Get("/projects")
 
 	if err != nil {
@@ -97,8 +97,8 @@ func (c *Client) GetProjects(ctx context.Context) ([]Project, error) {
 	// Handle HTTP status codes
 	switch resp.StatusCode() {
 	case http.StatusOK:
-		c.logger.WithField("count", len(projects)).Debug("Successfully fetched projects")
-		return projects, nil
+		c.logger.WithField("count", len(response.Results)).Debug("Successfully fetched projects")
+		return response.Results, nil
 
 	case http.StatusUnauthorized:
 		c.logger.Error("Invalid Todoist API token")
@@ -147,11 +147,11 @@ func (c *Client) GetTasks(ctx context.Context, opts GetTasksOptions) ([]Task, er
 		"limit":      opts.Limit,
 	}).Debug("Fetching tasks from Todoist")
 
-	var tasks []Task
+	var response TasksResponse
 
 	req := c.restyClient.R().
 		SetContext(ctx).
-		SetResult(&tasks)
+		SetResult(&response)
 
 	// Add query parameters if provided
 	if opts.ProjectID != "" {
@@ -179,6 +179,8 @@ func (c *Client) GetTasks(ctx context.Context, opts GetTasksOptions) ([]Task, er
 	// Handle HTTP status codes
 	switch resp.StatusCode() {
 	case http.StatusOK:
+		tasks := response.Results
+
 		// Apply limit if specified
 		if opts.Limit > 0 && len(tasks) > opts.Limit {
 			tasks = tasks[:opts.Limit]
