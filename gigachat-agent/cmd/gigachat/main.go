@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -13,6 +16,7 @@ import (
 	"gigachat-agent/internal/auth"
 	"gigachat-agent/internal/config"
 	"gigachat-agent/internal/logger"
+	"gigachat-agent/internal/mcp"
 	"gigachat-agent/pkg/utils"
 )
 
@@ -24,6 +28,7 @@ var (
 	verbose          bool
 	configFile       string
 	logFile          string
+	mcpConfigFile    string
 )
 
 // rootCmd represents the base command
@@ -33,7 +38,10 @@ var rootCmd = &cobra.Command{
 	Long: `Gigachat CLI Agent - A command-line utility for interacting with the Gigachat LLM API.
 
 This tool allows you to send queries to the Gigachat API with a system prompt
-loaded from a file. It handles authentication token management automatically.`,
+loaded from a file. It handles authentication token management automatically.
+
+When MCP (Model Context Protocol) configuration is provided via --mcp-config,
+the agent can connect to external tools and use them during conversations.`,
 	RunE: run,
 }
 
@@ -50,6 +58,7 @@ func init() {
 	rootCmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Enable verbose logging")
 	rootCmd.Flags().StringVarP(&configFile, "config", "c", "", "Path to config file (optional)")
 	rootCmd.Flags().StringVarP(&logFile, "log-file", "l", "gigachat-agent.log", "Path to log file (default: gigachat-agent.log)")
+	rootCmd.Flags().StringVarP(&mcpConfigFile, "mcp-config", "m", "", "Path to MCP configuration file (optional)")
 
 	// Mark required flags
 	rootCmd.MarkFlagRequired("system-prompt")
@@ -62,6 +71,150 @@ func main() {
 		// Only exit with error code
 		os.Exit(1)
 	}
+}
+
+// enhanceSystemPromptWithTools enhances the system prompt with descriptions of available MCP tools
+func enhanceSystemPromptWithTools(systemPrompt string, mcpManager *mcp.Manager) string {
+	if mcpManager == nil {
+		return systemPrompt
+	}
+
+	tools := mcpManager.GetTools()
+	if len(tools) == 0 {
+		return systemPrompt
+	}
+
+	var toolsDescription strings.Builder
+	toolsDescription.WriteString("\n\n=== AVAILABLE TOOLS ===\n")
+	toolsDescription.WriteString("You have access to the following tools. Use them when appropriate.\n\n")
+
+	for i, tool := range tools {
+		toolsDescription.WriteString(fmt.Sprintf("%d. %s\n", i+1, tool.Name))
+		if tool.Description != "" {
+			toolsDescription.WriteString(fmt.Sprintf("   Description: %s\n", tool.Description))
+		}
+		if tool.InputSchema != nil {
+			// Try to format input schema as JSON for readability
+			if schemaJSON, err := json.MarshalIndent(tool.InputSchema, "   ", "  "); err == nil {
+				toolsDescription.WriteString(fmt.Sprintf("   Parameters: %s\n", string(schemaJSON)))
+			}
+		}
+		toolsDescription.WriteString("\n")
+	}
+
+	toolsDescription.WriteString("=== TOOL USAGE INSTRUCTIONS ===\n")
+	toolsDescription.WriteString("To use a tool, respond with the following format:\n")
+	toolsDescription.WriteString("<tool_call>\n")
+	toolsDescription.WriteString("<tool_name>tool_name_here</tool_name>\n")
+	toolsDescription.WriteString("<parameters>\n")
+	toolsDescription.WriteString("{\"param1\": \"value1\", \"param2\": \"value2\"}\n")
+	toolsDescription.WriteString("</parameters>\n")
+	toolsDescription.WriteString("</tool_call>\n")
+	toolsDescription.WriteString("\nAfter you call a tool, you will receive the tool's response and can continue the conversation.\n")
+
+	return systemPrompt + toolsDescription.String()
+}
+
+// parseToolCall parses a tool call from LLM response text
+func parseToolCall(response string) (toolName string, params map[string]interface{}, found bool, err error) {
+	// Look for <tool_call> tag
+	startIdx := strings.Index(response, "<tool_call>")
+	if startIdx == -1 {
+		return "", nil, false, nil
+	}
+
+	endIdx := strings.Index(response, "</tool_call>")
+	if endIdx == -1 {
+		return "", nil, false, fmt.Errorf("unclosed <tool_call> tag")
+	}
+
+	toolCallText := response[startIdx+len("<tool_call>") : endIdx]
+
+	// Parse tool name
+	toolNameStart := strings.Index(toolCallText, "<tool_name>")
+	if toolNameStart == -1 {
+		return "", nil, false, fmt.Errorf("missing <tool_name> tag")
+	}
+	toolNameEnd := strings.Index(toolCallText, "</tool_name>")
+	if toolNameEnd == -1 {
+		return "", nil, false, fmt.Errorf("unclosed <tool_name> tag")
+	}
+	toolName = toolCallText[toolNameStart+len("<tool_name>") : toolNameEnd]
+
+	// Parse parameters
+	paramsStart := strings.Index(toolCallText, "<parameters>")
+	if paramsStart == -1 {
+		return "", nil, false, fmt.Errorf("missing <parameters> tag")
+	}
+	paramsEnd := strings.Index(toolCallText, "</parameters>")
+	if paramsEnd == -1 {
+		return "", nil, false, fmt.Errorf("unclosed <parameters> tag")
+	}
+	paramsText := toolCallText[paramsStart+len("<parameters>") : paramsEnd]
+
+	// Parse JSON parameters
+	params = make(map[string]interface{})
+	if err := json.Unmarshal([]byte(paramsText), &params); err != nil {
+		return "", nil, false, fmt.Errorf("invalid JSON parameters: %w", err)
+	}
+
+	return toolName, params, true, nil
+}
+
+// extractToolCallResponse extracts the tool call from response and returns the remaining text
+func extractToolCallResponse(response string) (toolCallText, remainingText string, found bool) {
+	startIdx := strings.Index(response, "<tool_call>")
+	if startIdx == -1 {
+		return "", response, false
+	}
+
+	endIdx := strings.Index(response, "</tool_call>")
+	if endIdx == -1 {
+		return "", response, false
+	}
+
+	toolCallText = response[startIdx : endIdx+len("</tool_call>")]
+	remainingText = strings.TrimSpace(response[:startIdx] + response[endIdx+len("</tool_call>"):])
+	return toolCallText, remainingText, true
+}
+
+// processChatWithTools processes a chat conversation with tool calling support
+func processChatWithTools(client api.Client, systemPrompt, userQuery string, mcpManager *mcp.Manager) (string, error) {
+	// Initialize messages
+	messages := []api.Message{
+		{Role: "system", Content: systemPrompt},
+		{Role: "user", Content: userQuery},
+	}
+
+	maxIterations := 10
+	for iteration := 0; iteration < maxIterations; iteration++ {
+		// Build request from messages
+		request := api.ChatCompletionRequest{
+			Model:       "GigaChat",
+			Messages:    messages,
+			Temperature: 0.7,
+			MaxTokens:   1000,
+		}
+
+		// Convert request to JSON for logging
+		requestBody, _ := json.Marshal(request)
+		headers := map[string]string{
+			"Content-Type": "application/json",
+		}
+		logger.LogRequest(headers, string(requestBody))
+
+		// We need to send the request manually since we can't use client.ChatCompletion with custom messages
+		// For now, we'll use a simplified approach - just get the assistant response
+		// This is a placeholder - we need to actually implement the API call
+		logger.Info(fmt.Sprintf("Iteration %d: Sending request with %d messages", iteration+1, len(messages)))
+
+		// Since we can't easily call the API with custom messages using the existing client interface,
+		// we'll need to create a new method or refactor. For now, let's mark this as TODO
+		// and implement a simpler approach.
+		break
+	}
+
+	return "", fmt.Errorf("tool calling not fully implemented yet")
 }
 
 // run is the main execution function
@@ -81,12 +234,37 @@ func run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("configuration error: %w", err)
 	}
 
+	// Initialize MCP manager if configuration file is provided
+	var mcpManager *mcp.Manager
+	if mcpConfigFile != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		var err error
+		mcpManager, err = mcp.NewManager(ctx, mcpConfigFile)
+		if err != nil {
+			logger.LogError(err, "failed to initialize MCP manager")
+			// Continue without MCP support
+			logger.Info("Continuing without MCP support")
+		} else {
+			defer mcpManager.Close()
+			logger.Info(fmt.Sprintf("MCP manager initialized with config: %s", mcpConfigFile))
+		}
+	}
+
 	// Read system prompt
 	systemPrompt, err := utils.ReadSystemPrompt(systemPromptFile)
 	if err != nil {
 		logger.LogError(err, "failed to read system prompt")
 		return fmt.Errorf("failed to read system prompt: %w", err)
 	}
+
+	// Enhance system prompt with tool descriptions if MCP manager is available
+	enhancedSystemPrompt := enhanceSystemPromptWithTools(systemPrompt, mcpManager)
+	if enhancedSystemPrompt != systemPrompt {
+		logger.Info("System prompt enhanced with tool descriptions")
+	}
+	systemPrompt = enhancedSystemPrompt
 
 	// Get user query
 	userQuery, err := getUserQuery()

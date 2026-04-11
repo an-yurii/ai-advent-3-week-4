@@ -139,6 +139,7 @@ Flags:
   -c, --config string          Path to config file (optional)
   -h, --help                   help for gigachat
   -l, --log-file string        Path to log file (default: gigachat-agent.log)
+  -m, --mcp-config string      Path to MCP configuration file (optional)
   -o, --output string          Output format: text or json (default "text")
   -q, --query string           User query (optional, can be read from stdin)
   -s, --system-prompt string   Path to system prompt file (required)
