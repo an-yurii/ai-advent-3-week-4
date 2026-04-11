@@ -26,9 +26,9 @@ func NewManager(ctx context.Context, configPath string) (*Manager, error) {
 	}
 
 	// Initialize enabled services
-	for _, svc := range config.Services {
+	for _, svc := range config.MCP.Services {
 		if !svc.Enabled {
-			logger.Info(fmt.Sprintf("MCP service '%s' is disabled, skipping", svc.Name))
+			logger.Infof("MCP service '%s' is disabled, skipping", svc.Name)
 			continue
 		}
 
@@ -40,7 +40,7 @@ func NewManager(ctx context.Context, configPath string) (*Manager, error) {
 		}
 
 		m.clients[svc.Name] = client
-		logger.Info(fmt.Sprintf("MCP service '%s' initialized successfully", svc.Name))
+		logger.Infof("MCP service '%s' initialized successfully", svc.Name)
 	}
 
 	return m, nil

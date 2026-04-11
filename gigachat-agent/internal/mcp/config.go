@@ -19,7 +19,9 @@ type ServiceConfig struct {
 
 // Config represents the top-level MCP configuration
 type Config struct {
-	Services []ServiceConfig `yaml:"services"`
+	MCP struct {
+		Services []ServiceConfig `yaml:"services"`
+	} `yaml:"mcp"`
 }
 
 // LoadConfig loads MCP configuration from a YAML file
@@ -35,7 +37,7 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	// Validate each service configuration
-	for i, svc := range config.Services {
+	for i, svc := range config.MCP.Services {
 		if svc.Name == "" {
 			return nil, fmt.Errorf("service at index %d has no name", i)
 		}
