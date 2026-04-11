@@ -98,6 +98,7 @@ docker run --rm -p 8080:8080 \
 
 - `POST /` - JSON-RPC endpoint for MCP protocol
 - `GET /health` - Health check endpoint returns `{"status":"ok"}`
+- `GET /tools/list` - Returns list of available MCP tools with descriptions in provider format
 
 ### Example JSON-RPC Request
 
@@ -115,11 +116,167 @@ curl -X POST http://localhost:8080/ \
   }'
 ```
 
+### Example Tools List Request
+
+You can get the list of available tools via HTTP GET:
+
+```bash
+curl http://localhost:8080/tools/list
+```
+
+Or via JSON-RPC:
+
+```bash
+curl -X POST http://localhost:8080/ \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list"
+  }'
+```
+
 ### MCP Client Configuration for HTTP
 
 For clients that support HTTP MCP servers (like custom integrations), you can configure them to connect to `http://localhost:8080`.
 
 ## Available Tools
+
+### `tools/list`
+Returns metadata about all available tools in the server following the MCP provider format.
+
+**Parameters**: None
+
+**Example Response**:
+```json
+{
+  "name": "todoist-mcp-server",
+  "version": "0.1.0",
+  "description": "MCP server for Todoist API access. Provides tools to list projects and tasks from your Todoist account.",
+  "functions": [
+    {
+      "name": "list_projects",
+      "description": "Retrieves all projects from your Todoist account.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "returns": {
+        "type": "object",
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "color": {"type": "string"},
+                "parent_id": {"type": "string"},
+                "order": {"type": "integer"},
+                "comment_count": {"type": "integer"},
+                "is_shared": {"type": "boolean"},
+                "is_favorite": {"type": "boolean"},
+                "inbox_project": {"type": "boolean"},
+                "is_team_inbox": {"type": "boolean"},
+                "view_style": {"type": "string"},
+                "url": {"type": "string"},
+                "created_at": {"type": "string", "format": "date-time"}
+              }
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "count": {"type": "integer"},
+              "timestamp": {"type": "string", "format": "date-time"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "list_tasks",
+      "description": "Retrieves tasks from Todoist with optional filtering by project, label, or filter string.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Filter tasks by project ID"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Todoist filter string (e.g., 'today', 'overdue')"
+          },
+          "label": {
+            "type": "string",
+            "description": "Filter by label name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of tasks to return (1-100)",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 100
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "project_id": {"type": "string"},
+                "content": {"type": "string"},
+                "description": {"type": "string"},
+                "checked": {"type": "boolean"},
+                "labels": {"type": "array", "items": {"type": "string"}},
+                "priority": {"type": "integer"},
+                "due": {
+                  "type": "object",
+                  "properties": {
+                    "date": {"type": "string"},
+                    "timezone": {"type": "string"},
+                    "string": {"type": "string"},
+                    "lang": {"type": "string"},
+                    "is_recurring": {"type": "boolean"}
+                  }
+                },
+                "url": {"type": "string"},
+                "comment_count": {"type": "integer"},
+                "created_at": {"type": "string", "format": "date-time"},
+                "creator_id": {"type": "string"},
+                "assignee_id": {"type": "string"},
+                "assigner_id": {"type": "string"},
+                "parent_id": {"type": "string"},
+                "order": {"type": "integer"},
+                "section_id": {"type": "string"}
+              }
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "count": {"type": "integer"},
+              "has_more": {"type": "boolean"},
+              "project_id": {"type": "string"},
+              "filter_applied": {"type": "string"},
+              "label_applied": {"type": "string"},
+              "limit_applied": {"type": "integer"},
+              "timestamp": {"type": "string", "format": "date-time"}
+            }
+          }
+        }
+      }
+    }
+  ]
+}
+```
 
 ### `list_projects`
 Retrieves all projects from your Todoist account.
