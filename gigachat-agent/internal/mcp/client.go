@@ -206,6 +206,40 @@ func (c *Client) sendHTTPRequest(ctx context.Context, method string, params inte
 	return response, nil
 }
 
+// extractContentFromResult extracts the text content from an MCP result.
+// If the result follows the MCP spec with content array, returns the first text content's text.
+// Otherwise returns the original result.
+func extractContentFromResult(result interface{}) interface{} {
+	// Try to cast to map[string]interface{}
+	resultMap, ok := result.(map[string]interface{})
+	if !ok {
+		return result
+	}
+	// Check for content field
+	contentVal, ok := resultMap["content"]
+	if !ok {
+		return result
+	}
+	// content should be an array
+	contentArr, ok := contentVal.([]interface{})
+	if !ok || len(contentArr) == 0 {
+		return result
+	}
+	// Take first item
+	firstItem, ok := contentArr[0].(map[string]interface{})
+	if !ok {
+		return result
+	}
+	// Check type and text
+	if itemType, _ := firstItem["type"].(string); itemType == "text" {
+		if text, ok := firstItem["text"].(string); ok {
+			return text
+		}
+	}
+	// Fallback to original result
+	return result
+}
+
 // CallTool calls a specific tool with given parameters
 func (c *Client) CallTool(ctx context.Context, toolName string, params map[string]interface{}) (interface{}, error) {
 	toolCall := map[string]interface{}{
@@ -229,7 +263,8 @@ func (c *Client) CallTool(ctx context.Context, toolName string, params map[strin
 
 	// Extract result
 	if result, ok := response["result"]; ok {
-		return result, nil
+		// Extract text content from result according to MCP spec
+		return extractContentFromResult(result), nil
 	}
 
 	return nil, fmt.Errorf("no result in response")

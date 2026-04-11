@@ -188,17 +188,26 @@ func processChatWithTools(client api.Client, systemPrompt, userQuery string, mcp
 				continue
 			}
 
-			// Format tool result as JSON string
-			toolResultJSON, err := json.Marshal(toolResult)
-			if err != nil {
-				logger.LogError(err, "Failed to marshal function result to JSON")
-				toolResultJSON = []byte(fmt.Sprintf("%v", toolResult))
+			// Determine content string based on tool result type
+			var contentStr string
+			if str, ok := toolResult.(string); ok {
+				// Already a string, use as-is (assumes it's already properly formatted)
+				contentStr = str
+			} else {
+				// Marshal to JSON
+				toolResultJSON, err := json.Marshal(toolResult)
+				if err != nil {
+					logger.LogError(err, "Failed to marshal function result to JSON")
+					contentStr = fmt.Sprintf("%v", toolResult)
+				} else {
+					contentStr = string(toolResultJSON)
+				}
 			}
 
 			// Add assistant message (with function call) and function result to conversation history
 			messages = append(messages,
 				api.Message{Role: "assistant", Content: "", FunctionCall: functionCall},
-				api.Message{Role: "function", Content: string(toolResultJSON), Name: functionCall.Name},
+				api.Message{Role: "function", Content: contentStr, Name: functionCall.Name},
 			)
 
 			logger.Info(fmt.Sprintf("Function %s executed successfully, result added to conversation", functionCall.Name))
