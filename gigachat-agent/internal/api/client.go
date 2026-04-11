@@ -12,6 +12,7 @@ import (
 // Client interface defines the Gigachat API client methods
 type Client interface {
 	ChatCompletion(systemPrompt, userQuery string) (string, error)
+	ChatCompletionWithMessages(messages []Message) (string, error)
 	SetToken(token string)
 }
 
@@ -79,6 +80,93 @@ func (c *GigachatClient) ChatCompletion(systemPrompt, userQuery string) (string,
 				Content: userQuery,
 			},
 		},
+		Temperature: 0.7,
+		MaxTokens:   1000,
+	}
+
+	// Log request
+	requestBody, _ := json.Marshal(request)
+	headers := map[string]string{
+		"Authorization": "Bearer " + c.token,
+		"Content-Type":  "application/json",
+	}
+	logger.LogRequest(headers, string(requestBody))
+
+	// Send request
+	resp, err := c.httpClient.R().
+		SetHeader("Authorization", "Bearer "+c.token).
+		SetHeader("Content-Type", "application/json").
+		SetBody(request).
+		SetResult(&ChatCompletionResponse{}).
+		SetError(&ErrorResponse{}).
+		Post(c.baseURL + "/chat/completions")
+
+	if err != nil {
+		// Log error
+		logger.LogError(err, "API request failed")
+		return "", NewAPIError(ErrorTypeNetwork, "network error", "network_error", 0, err)
+	}
+
+	// Log response headers
+	responseHeaders := make(map[string]string)
+	for k, v := range resp.Header() {
+		if len(v) > 0 {
+			responseHeaders[k] = v[0]
+		}
+	}
+
+	// Check for API errors
+	if resp.IsError() {
+		errorResp, ok := resp.Error().(*ErrorResponse)
+		errorBody := ""
+		if ok && errorResp.Error.Message != "" {
+			errorBodyBytes, _ := json.Marshal(errorResp)
+			errorBody = string(errorBodyBytes)
+			logger.LogResponse(responseHeaders, errorBody)
+			return "", NewAPIError(
+				mapErrorType(resp.StatusCode()),
+				errorResp.Error.Message,
+				errorResp.Error.Code,
+				resp.StatusCode(),
+				nil,
+			)
+		}
+
+		errorBody = fmt.Sprintf("Status: %d, Body: %s", resp.StatusCode(), resp.String())
+		logger.LogResponse(responseHeaders, errorBody)
+		return "", NewAPIError(
+			mapErrorType(resp.StatusCode()),
+			fmt.Sprintf("API request failed with status %d", resp.StatusCode()),
+			"api_error",
+			resp.StatusCode(),
+			nil,
+		)
+	}
+
+	// Extract response
+	result, ok := resp.Result().(*ChatCompletionResponse)
+	if !ok || len(result.Choices) == 0 {
+		logger.LogResponse(responseHeaders, "Invalid response format")
+		return "", NewAPIError(ErrorTypeClient, "invalid response format", "invalid_response", 0, nil)
+	}
+
+	// Log successful response
+	responseBody, _ := json.Marshal(result)
+	logger.LogResponse(responseHeaders, string(responseBody))
+
+	return result.Choices[0].Message.Content, nil
+}
+
+// ChatCompletionWithMessages sends a chat completion request with custom messages
+func (c *GigachatClient) ChatCompletionWithMessages(messages []Message) (string, error) {
+	if c.token == "" {
+		return "", NewAPIError(ErrorTypeAuthentication, "authentication token is required", "missing_token", 401, nil)
+	}
+
+	// Prepare request
+	request := ChatCompletionRequest{
+		Model:       "GigaChat",
+		Messages:    messages,
 		Temperature: 0.7,
 		MaxTokens:   1000,
 	}

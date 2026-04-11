@@ -188,33 +188,66 @@ func processChatWithTools(client api.Client, systemPrompt, userQuery string, mcp
 
 	maxIterations := 10
 	for iteration := 0; iteration < maxIterations; iteration++ {
-		// Build request from messages
-		request := api.ChatCompletionRequest{
-			Model:       "GigaChat",
-			Messages:    messages,
-			Temperature: 0.7,
-			MaxTokens:   1000,
+		logger.Info(fmt.Sprintf("Tool calling iteration %d/%d", iteration+1, maxIterations))
+		logger.Info(fmt.Sprintf("Sending request with %d messages", len(messages)))
+
+		// Send request to LLM with current message history
+		response, err := client.ChatCompletionWithMessages(messages)
+		if err != nil {
+			return "", fmt.Errorf("API request failed in iteration %d: %w", iteration+1, err)
 		}
 
-		// Convert request to JSON for logging
-		requestBody, _ := json.Marshal(request)
-		headers := map[string]string{
-			"Content-Type": "application/json",
+		// Check if response contains a tool call
+		toolName, params, found, err := parseToolCall(response)
+		if err != nil {
+			logger.LogError(err, "Failed to parse tool call")
+			// Continue without tool call - treat as final answer
+			logger.Info("Tool call parsing error, treating response as final answer")
+			return response, nil
 		}
-		logger.LogRequest(headers, string(requestBody))
 
-		// We need to send the request manually since we can't use client.ChatCompletion with custom messages
-		// For now, we'll use a simplified approach - just get the assistant response
-		// This is a placeholder - we need to actually implement the API call
-		logger.Info(fmt.Sprintf("Iteration %d: Sending request with %d messages", iteration+1, len(messages)))
+		if !found {
+			// No tool call found - this is the final answer
+			logger.Info(fmt.Sprintf("No tool call found in iteration %d, returning final answer", iteration+1))
+			return response, nil
+		}
 
-		// Since we can't easily call the API with custom messages using the existing client interface,
-		// we'll need to create a new method or refactor. For now, let's mark this as TODO
-		// and implement a simpler approach.
-		break
+		// Tool call found - execute it
+		logger.Info(fmt.Sprintf("Tool call detected: %s", toolName))
+		logger.Info(fmt.Sprintf("Tool parameters: %v", params))
+
+		// Call MCP tool
+		ctx := context.Background()
+		toolResult, err := mcpManager.CallTool(ctx, toolName, params)
+		if err != nil {
+			logger.LogError(err, fmt.Sprintf("Failed to execute tool %s", toolName))
+			// Add error message to conversation history
+			errorMsg := fmt.Sprintf("Error executing tool %s: %v", toolName, err)
+			messages = append(messages,
+				api.Message{Role: "assistant", Content: response},
+				api.Message{Role: "tool", Content: errorMsg},
+			)
+			continue
+		}
+
+		// Format tool result as JSON string
+		toolResultJSON, err := json.Marshal(toolResult)
+		if err != nil {
+			logger.LogError(err, "Failed to marshal tool result to JSON")
+			toolResultJSON = []byte(fmt.Sprintf("%v", toolResult))
+		}
+
+		// Add assistant message (with tool call) and tool result to conversation history
+		messages = append(messages,
+			api.Message{Role: "assistant", Content: response},
+			api.Message{Role: "tool", Content: string(toolResultJSON)},
+		)
+
+		logger.Info(fmt.Sprintf("Tool %s executed successfully, result added to conversation", toolName))
 	}
 
-	return "", fmt.Errorf("tool calling not fully implemented yet")
+	// If we reach here, we've exceeded max iterations
+	return "", fmt.Errorf("maximum tool calling iterations (%d) exceeded", maxIterations)
 }
 
 // run is the main execution function
@@ -295,10 +328,24 @@ func run(cmd *cobra.Command, args []string) error {
 
 	// Send request to Gigachat API
 	logger.Info("Sending request to Gigachat API...")
-	response, err := client.ChatCompletion(systemPrompt, userQuery)
-	if err != nil {
-		logger.LogError(err, "API request failed")
-		return fmt.Errorf("API request failed: %w", err)
+
+	var response string
+
+	// Check if we should use tool calling
+	if mcpManager != nil && len(mcpManager.GetTools()) > 0 {
+		logger.Info("MCP tools available, using tool calling mode")
+		response, err = processChatWithTools(client, systemPrompt, userQuery, mcpManager)
+		if err != nil {
+			logger.LogError(err, "Tool calling failed")
+			return fmt.Errorf("tool calling failed: %w", err)
+		}
+	} else {
+		// Use regular chat completion without tool calling
+		response, err = client.ChatCompletion(systemPrompt, userQuery)
+		if err != nil {
+			logger.LogError(err, "API request failed")
+			return fmt.Errorf("API request failed: %w", err)
+		}
 	}
 
 	// Output response (only LLM response to console)
