@@ -19,16 +19,27 @@ func (s *Server) handleListProjects(ctx context.Context, params json.RawMessage)
 		return nil, fmt.Errorf("failed to get projects: %w", err)
 	}
 
-	// Format response
-	response := map[string]interface{}{
-		"projects": projects,
-		"metadata": map[string]interface{}{
-			"count":     len(projects),
-			"timestamp": time.Now().UTC().Format(time.RFC3339),
-		},
+	// Filter projects to only required fields
+	type filteredProject struct {
+		ID           string    `json:"id"`
+		Name         string    `json:"name"`
+		Order        int       `json:"order"`
+		InboxProject bool      `json:"inbox_project"`
+		CreatedAt    time.Time `json:"created_at"`
 	}
 
-	return response, nil
+	filtered := make([]filteredProject, 0, len(projects))
+	for _, p := range projects {
+		filtered = append(filtered, filteredProject{
+			ID:           p.ID,
+			Name:         p.Name,
+			Order:        p.Order,
+			InboxProject: p.IsInboxProject,
+			CreatedAt:    p.CreatedAt,
+		})
+	}
+
+	return filtered, nil
 }
 
 // handleListTasks handles the list_tasks tool
@@ -70,19 +81,33 @@ func (s *Server) handleListTasks(ctx context.Context, params json.RawMessage) (i
 		return nil, fmt.Errorf("failed to get tasks: %w", err)
 	}
 
-	// Format response
-	response := map[string]interface{}{
-		"tasks": tasks,
-		"metadata": map[string]interface{}{
-			"count":          len(tasks),
-			"has_more":       false,
-			"project_id":     requestParams.ProjectID,
-			"filter_applied": requestParams.Filter,
-			"label_applied":  requestParams.Label,
-			"limit_applied":  requestParams.Limit,
-			"timestamp":      time.Now().UTC().Format(time.RFC3339),
-		},
+	// Filter tasks to only required fields
+	type filteredTask struct {
+		ID        string    `json:"id"`
+		ProjectID string    `json:"project_id"`
+		Content   string    `json:"content"`
+		Priority  int       `json:"priority"`
+		DueDate   string    `json:"due_date"`
+		CreatedAt time.Time `json:"created_at"`
+		Order     int       `json:"order"`
 	}
 
-	return response, nil
+	filtered := make([]filteredTask, 0, len(tasks))
+	for _, t := range tasks {
+		dueDate := ""
+		if t.Due != nil {
+			dueDate = t.Due.Date
+		}
+		filtered = append(filtered, filteredTask{
+			ID:        t.ID,
+			ProjectID: t.ProjectID,
+			Content:   t.Content,
+			Priority:  t.Priority,
+			DueDate:   dueDate,
+			CreatedAt: t.CreatedAt,
+			Order:     t.Order,
+		})
+	}
+
+	return filtered, nil
 }

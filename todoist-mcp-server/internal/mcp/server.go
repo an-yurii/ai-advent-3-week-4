@@ -419,7 +419,7 @@ func (s *Server) handleToolsListRPC(encoder *json.Encoder, id interface{}) {
 
 // formatResult formats a result as JSON string
 func formatResult(result interface{}) string {
-	bytes, err := json.MarshalIndent(result, "", "  ")
+	bytes, err := json.Marshal(result)
 	if err != nil {
 		return fmt.Sprintf("{\"error\": \"Failed to format result: %v\"}", err)
 	}
