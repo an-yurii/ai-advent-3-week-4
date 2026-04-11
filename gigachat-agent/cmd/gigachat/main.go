@@ -129,28 +129,53 @@ func parseToolCall(response string) (toolName string, params map[string]interfac
 	}
 
 	toolCallText := response[startIdx+len("<tool_call>") : endIdx]
+	toolCallText = strings.TrimSpace(toolCallText)
 
-	// Parse tool name
+	// Try to parse tool name with <tool_name> tags (old format)
 	toolNameStart := strings.Index(toolCallText, "<tool_name>")
-	if toolNameStart == -1 {
-		return "", nil, false, fmt.Errorf("missing <tool_name> tag")
+	if toolNameStart != -1 {
+		// Old format with <tool_name> tags
+		toolNameEnd := strings.Index(toolCallText, "</tool_name>")
+		if toolNameEnd == -1 {
+			return "", nil, false, fmt.Errorf("unclosed <tool_name> tag")
+		}
+		toolName = toolCallText[toolNameStart+len("<tool_name>") : toolNameEnd]
+		toolName = strings.TrimSpace(toolName)
+
+		// Remove the <tool_name> section from toolCallText for parameter parsing
+		toolCallText = toolCallText[toolNameEnd+len("</tool_name>"):]
+	} else {
+		// New format: tool name is on the first line after <tool_call>
+		// Find the first non-empty line
+		lines := strings.Split(toolCallText, "\n")
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if line != "" && !strings.HasPrefix(line, "<parameters>") {
+				toolName = line
+				break
+			}
+		}
+
+		if toolName == "" {
+			return "", nil, false, fmt.Errorf("could not find tool name")
+		}
 	}
-	toolNameEnd := strings.Index(toolCallText, "</tool_name>")
-	if toolNameEnd == -1 {
-		return "", nil, false, fmt.Errorf("unclosed <tool_name> tag")
-	}
-	toolName = toolCallText[toolNameStart+len("<tool_name>") : toolNameEnd]
 
 	// Parse parameters
 	paramsStart := strings.Index(toolCallText, "<parameters>")
 	if paramsStart == -1 {
 		return "", nil, false, fmt.Errorf("missing <parameters> tag")
 	}
+
+	// Find end of parameters - either </parameters> or end of toolCallText
 	paramsEnd := strings.Index(toolCallText, "</parameters>")
 	if paramsEnd == -1 {
-		return "", nil, false, fmt.Errorf("unclosed <parameters> tag")
+		// No </parameters> tag found, use end of toolCallText
+		paramsEnd = len(toolCallText)
 	}
+
 	paramsText := toolCallText[paramsStart+len("<parameters>") : paramsEnd]
+	paramsText = strings.TrimSpace(paramsText)
 
 	// Parse JSON parameters
 	params = make(map[string]interface{})
