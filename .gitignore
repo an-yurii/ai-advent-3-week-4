@@ -1,4 +1,7 @@
 .env
 /plans
-system-prompt.txt
-bin/
+todoist-mcp-server/server
+gigachat-agent/bin/
+gigachat-agent/system-prompt.txt
+gigachat-agent/gigachat
+gigachat-agent/gigachat-agent.log

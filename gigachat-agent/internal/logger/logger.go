@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/sirupsen/logrus"
 )
@@ -92,13 +93,42 @@ func Close() error {
 	return nil
 }
 
+// maskHeaders returns a string representation of headers with sensitive tokens masked
+func maskHeaders(headers map[string]string) string {
+	if len(headers) == 0 {
+		return "map[]"
+	}
+
+	// Create a copy to avoid modifying the original
+	masked := make(map[string]string)
+	for k, v := range headers {
+		masked[k] = v
+	}
+
+	// Mask Authorization header
+	for key, value := range masked {
+		if strings.EqualFold(key, "Authorization") {
+			// Check if it's a Bearer token
+			if strings.HasPrefix(value, "Bearer ") {
+				masked[key] = "Bearer <token>"
+			} else {
+				// For other auth schemes, mask the whole value
+				masked[key] = "<token>"
+			}
+			break // Assuming only one Authorization header
+		}
+	}
+
+	return fmt.Sprintf("%v", masked)
+}
+
 // LogRequest logs an API request with the specified format: <дата-время> <содержимое заголовка> <содержимое тела запроса>
 func LogRequest(headers map[string]string, body string) {
 	if Logger == nil {
 		return
 	}
 
-	headersStr := fmt.Sprintf("%v", headers)
+	headersStr := maskHeaders(headers)
 
 	Logger.WithFields(logrus.Fields{
 		"type":    "request",
@@ -113,7 +143,7 @@ func LogResponse(headers map[string]string, body string) {
 		return
 	}
 
-	headersStr := fmt.Sprintf("%v", headers)
+	headersStr := maskHeaders(headers)
 
 	Logger.WithFields(logrus.Fields{
 		"type":    "response",
