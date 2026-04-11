@@ -5,3 +5,4 @@ gigachat-agent/bin/
 gigachat-agent/system-prompt.txt
 gigachat-agent/gigachat
 gigachat-agent/gigachat-agent.log
+gigachat-agent/mcp-config.yaml

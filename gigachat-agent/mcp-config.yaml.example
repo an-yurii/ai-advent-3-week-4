@@ -1,0 +1,15 @@
+# MCP Configuration for Gigachat Agent
+# Copy this file to mcp-config.yaml and adjust as needed
+
+mcp:
+  services:
+    - name: todoist
+      type: http
+      url: http://localhost:8080
+      enabled: true
+    # Example of a stdio-based MCP service
+    # - name: local_script
+    #   type: stdio
+    #   command: python
+    #   args: ["-m", "my_mcp_server"]
+    #   enabled: false

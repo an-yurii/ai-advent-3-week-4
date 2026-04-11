@@ -13,6 +13,49 @@ A command-line utility written in Go for interacting with the Gigachat LLM API. 
 - **Configurable Logging**: Configurable log levels and formats with file output
 - **File Logging**: All requests, responses, and errors are logged to a file with format `<дата-время> <заголовки> <тело>`
 - **Clean Console Output**: Only LLM responses are shown in console, all other output goes to log file
+- **MCP Integration**: Connect to multiple Model Context Protocol (MCP) servers, expose tools to LLM for function calling
+
+## MCP Integration
+
+The Gigachat Agent supports connecting to multiple Model Context Protocol (MCP) servers, enabling the LLM to call external tools via function calling.
+
+### Configuration
+
+Create an `mcp-config.yaml` file in the project root (or specify path via `--mcp-config` flag). Example:
+
+```yaml
+mcp:
+  services:
+    - name: todoist
+      type: http
+      url: http://localhost:8080
+      enabled: true
+    - name: local_script
+      type: stdio
+      command: python
+      args: ["-m", "my_mcp_server"]
+      enabled: false
+```
+
+### Usage
+
+When MCP services are configured and enabled, the agent will automatically discover available tools and include them in the system prompt. The LLM can then decide to call tools as needed.
+
+Example workflow:
+1. Start an MCP server (e.g., todoist-mcp-server)
+2. Run the agent with `--mcp-config mcp-config.yaml`
+3. The agent will list discovered tools in logs
+4. Ask a query that requires tool usage (e.g., "List my Todoist projects")
+5. The LLM will call the appropriate tool and return the result
+
+### Supported MCP Servers
+
+- **HTTP-based**: Any MCP server exposing HTTP JSON-RPC endpoint
+- **Stdio-based**: MCP servers that communicate via standard input/output
+
+### Example: Todoist Integration
+
+The agent includes built‑in support for the `todoist-mcp-server`. Ensure the server is running at `http://localhost:8080` and add the configuration as shown above. The agent will then be able to list projects and tasks via the LLM.
 
 ## Installation
 
