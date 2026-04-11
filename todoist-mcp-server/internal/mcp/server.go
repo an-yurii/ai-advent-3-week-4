@@ -87,13 +87,34 @@ func (s *Server) Run(ctx context.Context) error {
 	encoder := json.NewEncoder(os.Stdout)
 
 	// Send initialization response
+	// Build tools map for capabilities
+	toolsMap := make(map[string]interface{})
+	metadata := s.getToolsMetadata()
+	if toolsList, ok := metadata["tools"].([]interface{}); ok {
+		for _, t := range toolsList {
+			if tool, ok := t.(map[string]interface{}); ok {
+				name, _ := tool["name"].(string)
+				if name != "" {
+					// Create tool definition with description and inputSchema
+					toolDef := map[string]interface{}{}
+					if desc, ok := tool["description"].(string); ok {
+						toolDef["description"] = desc
+					}
+					if schema, ok := tool["inputSchema"].(map[string]interface{}); ok {
+						toolDef["inputSchema"] = schema
+					}
+					toolsMap[name] = toolDef
+				}
+			}
+		}
+	}
 	initResponse := map[string]interface{}{
 		"jsonrpc": "2.0",
 		"id":      1,
 		"result": map[string]interface{}{
 			"protocolVersion": "2024-11-05",
 			"capabilities": map[string]interface{}{
-				"tools": map[string]interface{}{},
+				"tools": toolsMap,
 			},
 			"serverInfo": map[string]interface{}{
 				"name":    "todoist-mcp-server",
@@ -329,52 +350,19 @@ func (s *Server) getToolsMetadata() map[string]interface{} {
 		"name":        "todoist-mcp-server",
 		"version":     "0.1.0",
 		"description": "MCP server for Todoist API access. Provides tools to list projects and tasks from your Todoist account.",
-		"functions": []map[string]interface{}{
+		"tools": []map[string]interface{}{
 			{
 				"name":        "list_projects",
 				"description": "Retrieves all projects from your Todoist account.",
-				"parameters": map[string]interface{}{
+				"inputSchema": map[string]interface{}{
 					"type":       "object",
 					"properties": map[string]interface{}{},
-				},
-				"returns": map[string]interface{}{
-					"type": "object",
-					"properties": map[string]interface{}{
-						"projects": map[string]interface{}{
-							"type": "array",
-							"items": map[string]interface{}{
-								"type": "object",
-								"properties": map[string]interface{}{
-									"id":            map[string]interface{}{"type": "string"},
-									"name":          map[string]interface{}{"type": "string"},
-									"color":         map[string]interface{}{"type": "string"},
-									"parent_id":     map[string]interface{}{"type": "string"},
-									"order":         map[string]interface{}{"type": "integer"},
-									"comment_count": map[string]interface{}{"type": "integer"},
-									"is_shared":     map[string]interface{}{"type": "boolean"},
-									"is_favorite":   map[string]interface{}{"type": "boolean"},
-									"inbox_project": map[string]interface{}{"type": "boolean"},
-									"is_team_inbox": map[string]interface{}{"type": "boolean"},
-									"view_style":    map[string]interface{}{"type": "string"},
-									"url":           map[string]interface{}{"type": "string"},
-									"created_at":    map[string]interface{}{"type": "string", "format": "date-time"},
-								},
-							},
-						},
-						"metadata": map[string]interface{}{
-							"type": "object",
-							"properties": map[string]interface{}{
-								"count":     map[string]interface{}{"type": "integer"},
-								"timestamp": map[string]interface{}{"type": "string", "format": "date-time"},
-							},
-						},
-					},
 				},
 			},
 			{
 				"name":        "list_tasks",
 				"description": "Retrieves tasks from Todoist with optional filtering by project, label, or filter string.",
-				"parameters": map[string]interface{}{
+				"inputSchema": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
 						"project_id": map[string]interface{}{
@@ -395,57 +383,6 @@ func (s *Server) getToolsMetadata() map[string]interface{} {
 							"default":     0,
 							"minimum":     0,
 							"maximum":     100,
-						},
-					},
-				},
-				"returns": map[string]interface{}{
-					"type": "object",
-					"properties": map[string]interface{}{
-						"tasks": map[string]interface{}{
-							"type": "array",
-							"items": map[string]interface{}{
-								"type": "object",
-								"properties": map[string]interface{}{
-									"id":          map[string]interface{}{"type": "string"},
-									"project_id":  map[string]interface{}{"type": "string"},
-									"content":     map[string]interface{}{"type": "string"},
-									"description": map[string]interface{}{"type": "string"},
-									"checked":     map[string]interface{}{"type": "boolean"},
-									"labels":      map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
-									"priority":    map[string]interface{}{"type": "integer"},
-									"due": map[string]interface{}{
-										"type": "object",
-										"properties": map[string]interface{}{
-											"date":         map[string]interface{}{"type": "string"},
-											"timezone":     map[string]interface{}{"type": "string"},
-											"string":       map[string]interface{}{"type": "string"},
-											"lang":         map[string]interface{}{"type": "string"},
-											"is_recurring": map[string]interface{}{"type": "boolean"},
-										},
-									},
-									"url":           map[string]interface{}{"type": "string"},
-									"comment_count": map[string]interface{}{"type": "integer"},
-									"created_at":    map[string]interface{}{"type": "string", "format": "date-time"},
-									"creator_id":    map[string]interface{}{"type": "string"},
-									"assignee_id":   map[string]interface{}{"type": "string"},
-									"assigner_id":   map[string]interface{}{"type": "string"},
-									"parent_id":     map[string]interface{}{"type": "string"},
-									"order":         map[string]interface{}{"type": "integer"},
-									"section_id":    map[string]interface{}{"type": "string"},
-								},
-							},
-						},
-						"metadata": map[string]interface{}{
-							"type": "object",
-							"properties": map[string]interface{}{
-								"count":          map[string]interface{}{"type": "integer"},
-								"has_more":       map[string]interface{}{"type": "boolean"},
-								"project_id":     map[string]interface{}{"type": "string"},
-								"filter_applied": map[string]interface{}{"type": "string"},
-								"label_applied":  map[string]interface{}{"type": "string"},
-								"limit_applied":  map[string]interface{}{"type": "integer"},
-								"timestamp":      map[string]interface{}{"type": "string", "format": "date-time"},
-							},
 						},
 					},
 				},
@@ -471,12 +408,7 @@ func (s *Server) handleToolsListRPC(encoder *json.Encoder, id interface{}) {
 		"jsonrpc": "2.0",
 		"id":      id,
 		"result": map[string]interface{}{
-			"content": []map[string]interface{}{
-				{
-					"type": "text",
-					"text": formatResult(s.getToolsMetadata()),
-				},
-			},
+			"tools": s.getToolsMetadata()["tools"],
 		},
 	}
 
