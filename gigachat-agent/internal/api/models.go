@@ -80,6 +80,36 @@ func (fc *FunctionCall) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MarshalJSON implements custom JSON marshaling for FunctionCall
+// to ensure arguments is serialized as a JSON object (not a string).
+func (fc *FunctionCall) MarshalJSON() ([]byte, error) {
+	type Alias FunctionCall
+	var argsRaw json.RawMessage
+
+	if fc.Arguments == "" {
+		// Empty arguments become null
+		argsRaw = json.RawMessage("null")
+	} else {
+		// Try to parse Arguments as JSON; if it's valid JSON, use it directly
+		if json.Valid([]byte(fc.Arguments)) {
+			argsRaw = json.RawMessage(fc.Arguments)
+		} else {
+			// If not valid JSON, treat it as a plain string and wrap in quotes
+			// This should not happen if Arguments is always stored as JSON string
+			argsRaw = json.RawMessage(`"` + fc.Arguments + `"`)
+		}
+	}
+
+	aux := struct {
+		*Alias
+		Arguments json.RawMessage `json:"arguments"`
+	}{
+		Alias:     (*Alias)(fc),
+		Arguments: argsRaw,
+	}
+	return json.Marshal(aux)
+}
+
 // Message represents a message in the chat
 type Message struct {
 	Role         string        `json:"role"`
