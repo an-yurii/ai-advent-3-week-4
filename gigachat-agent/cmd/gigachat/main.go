@@ -73,7 +73,7 @@ func main() {
 	}
 }
 
-// enhanceSystemPromptWithTools enhances the system prompt with descriptions of available MCP tools
+// enhanceSystemPromptWithTools enhances the system prompt (minimal enhancement for function calling)
 func enhanceSystemPromptWithTools(systemPrompt string, mcpManager *mcp.Manager) string {
 	if mcpManager == nil {
 		return systemPrompt
@@ -84,126 +84,17 @@ func enhanceSystemPromptWithTools(systemPrompt string, mcpManager *mcp.Manager) 
 		return systemPrompt
 	}
 
-	var toolsDescription strings.Builder
-	toolsDescription.WriteString("\n\n=== AVAILABLE TOOLS ===\n")
-	toolsDescription.WriteString("You have access to the following tools. Use them when appropriate.\n\n")
+	// For function calling, we don't need to add tool descriptions to the system prompt
+	// The functions will be passed separately in the API request
+	// We can add a simple instruction if needed
+	var instruction strings.Builder
+	instruction.WriteString("\n\nYou have access to tools that can be called as functions. ")
+	instruction.WriteString("Use them when appropriate to help the user.\n")
 
-	for i, tool := range tools {
-		toolsDescription.WriteString(fmt.Sprintf("%d. %s\n", i+1, tool.Name))
-		if tool.Description != "" {
-			toolsDescription.WriteString(fmt.Sprintf("   Description: %s\n", tool.Description))
-		}
-		if tool.InputSchema != nil {
-			// Try to format input schema as JSON for readability
-			if schemaJSON, err := json.MarshalIndent(tool.InputSchema, "   ", "  "); err == nil {
-				toolsDescription.WriteString(fmt.Sprintf("   Parameters: %s\n", string(schemaJSON)))
-			}
-		}
-		toolsDescription.WriteString("\n")
-	}
-
-	toolsDescription.WriteString("=== TOOL USAGE INSTRUCTIONS ===\n")
-	toolsDescription.WriteString("To use a tool, respond with the following format:\n")
-	toolsDescription.WriteString("<tool_call>\n")
-	toolsDescription.WriteString("<tool_name>tool_name_here</tool_name>\n")
-	toolsDescription.WriteString("<parameters>\n")
-	toolsDescription.WriteString("{\"param1\": \"value1\", \"param2\": \"value2\"}\n")
-	toolsDescription.WriteString("</parameters>\n")
-	toolsDescription.WriteString("</tool_call>\n")
-	toolsDescription.WriteString("\nAfter you call a tool, you will receive the tool's response and can continue the conversation.\n")
-
-	return systemPrompt + toolsDescription.String()
+	return systemPrompt + instruction.String()
 }
 
-// parseToolCall parses a tool call from LLM response text
-func parseToolCall(response string) (toolName string, params map[string]interface{}, found bool, err error) {
-	// Look for <tool_call> tag
-	startIdx := strings.Index(response, "<tool_call>")
-	if startIdx == -1 {
-		return "", nil, false, nil
-	}
-
-	endIdx := strings.Index(response, "</tool_call>")
-	if endIdx == -1 {
-		return "", nil, false, fmt.Errorf("unclosed <tool_call> tag")
-	}
-
-	toolCallText := response[startIdx+len("<tool_call>") : endIdx]
-	toolCallText = strings.TrimSpace(toolCallText)
-
-	// Try to parse tool name with <tool_name> tags (old format)
-	toolNameStart := strings.Index(toolCallText, "<tool_name>")
-	if toolNameStart != -1 {
-		// Old format with <tool_name> tags
-		toolNameEnd := strings.Index(toolCallText, "</tool_name>")
-		if toolNameEnd == -1 {
-			return "", nil, false, fmt.Errorf("unclosed <tool_name> tag")
-		}
-		toolName = toolCallText[toolNameStart+len("<tool_name>") : toolNameEnd]
-		toolName = strings.TrimSpace(toolName)
-
-		// Remove the <tool_name> section from toolCallText for parameter parsing
-		toolCallText = toolCallText[toolNameEnd+len("</tool_name>"):]
-	} else {
-		// New format: tool name is on the first line after <tool_call>
-		// Find the first non-empty line
-		lines := strings.Split(toolCallText, "\n")
-		for _, line := range lines {
-			line = strings.TrimSpace(line)
-			if line != "" && !strings.HasPrefix(line, "<parameters>") {
-				toolName = line
-				break
-			}
-		}
-
-		if toolName == "" {
-			return "", nil, false, fmt.Errorf("could not find tool name")
-		}
-	}
-
-	// Parse parameters
-	paramsStart := strings.Index(toolCallText, "<parameters>")
-	if paramsStart == -1 {
-		return "", nil, false, fmt.Errorf("missing <parameters> tag")
-	}
-
-	// Find end of parameters - either </parameters> or end of toolCallText
-	paramsEnd := strings.Index(toolCallText, "</parameters>")
-	if paramsEnd == -1 {
-		// No </parameters> tag found, use end of toolCallText
-		paramsEnd = len(toolCallText)
-	}
-
-	paramsText := toolCallText[paramsStart+len("<parameters>") : paramsEnd]
-	paramsText = strings.TrimSpace(paramsText)
-
-	// Parse JSON parameters
-	params = make(map[string]interface{})
-	if err := json.Unmarshal([]byte(paramsText), &params); err != nil {
-		return "", nil, false, fmt.Errorf("invalid JSON parameters: %w", err)
-	}
-
-	return toolName, params, true, nil
-}
-
-// extractToolCallResponse extracts the tool call from response and returns the remaining text
-func extractToolCallResponse(response string) (toolCallText, remainingText string, found bool) {
-	startIdx := strings.Index(response, "<tool_call>")
-	if startIdx == -1 {
-		return "", response, false
-	}
-
-	endIdx := strings.Index(response, "</tool_call>")
-	if endIdx == -1 {
-		return "", response, false
-	}
-
-	toolCallText = response[startIdx : endIdx+len("</tool_call>")]
-	remainingText = strings.TrimSpace(response[:startIdx] + response[endIdx+len("</tool_call>"):])
-	return toolCallText, remainingText, true
-}
-
-// processChatWithTools processes a chat conversation with tool calling support
+// processChatWithTools processes a chat conversation with function calling support
 func processChatWithTools(client api.Client, systemPrompt, userQuery string, mcpManager *mcp.Manager) (string, error) {
 	// Initialize messages
 	messages := []api.Message{
@@ -211,68 +102,116 @@ func processChatWithTools(client api.Client, systemPrompt, userQuery string, mcp
 		{Role: "user", Content: userQuery},
 	}
 
+	// Get functions from MCP manager if available
+	var functions []api.Function
+	if mcpManager != nil {
+		functions = mcpManager.GetFunctions()
+		logger.Info(fmt.Sprintf("Loaded %d functions from MCP manager", len(functions)))
+	}
+
 	maxIterations := 10
 	for iteration := 0; iteration < maxIterations; iteration++ {
-		logger.Info(fmt.Sprintf("Tool calling iteration %d/%d", iteration+1, maxIterations))
-		logger.Info(fmt.Sprintf("Sending request with %d messages", len(messages)))
+		logger.Info(fmt.Sprintf("Function calling iteration %d/%d", iteration+1, maxIterations))
+		logger.Info(fmt.Sprintf("Sending request with %d messages and %d functions", len(messages), len(functions)))
 
-		// Send request to LLM with current message history
-		response, err := client.ChatCompletionWithMessages(messages)
+		// Send request to LLM with current message history and functions
+		var response api.ChatCompletionResponse
+		var err error
+
+		if len(functions) > 0 {
+			// Use function calling API
+			response, err = client.ChatCompletionWithMessagesAndFunctions(messages, functions)
+		} else {
+			// Fall back to regular chat completion
+			content, err := client.ChatCompletionWithMessages(messages)
+			if err != nil {
+				return "", fmt.Errorf("API request failed in iteration %d: %w", iteration+1, err)
+			}
+			// Create a simple response object
+			response = api.ChatCompletionResponse{
+				Choices: []api.Choice{
+					{
+						Message: api.Message{
+							Role:    "assistant",
+							Content: content,
+						},
+						FinishReason: "stop",
+					},
+				},
+			}
+		}
+
 		if err != nil {
 			return "", fmt.Errorf("API request failed in iteration %d: %w", iteration+1, err)
 		}
 
-		// Check if response contains a tool call
-		toolName, params, found, err := parseToolCall(response)
-		if err != nil {
-			logger.LogError(err, "Failed to parse tool call")
-			// Continue without tool call - treat as final answer
-			logger.Info("Tool call parsing error, treating response as final answer")
-			return response, nil
+		if len(response.Choices) == 0 {
+			return "", fmt.Errorf("no choices in API response")
 		}
 
-		if !found {
-			// No tool call found - this is the final answer
-			logger.Info(fmt.Sprintf("No tool call found in iteration %d, returning final answer", iteration+1))
-			return response, nil
-		}
+		choice := response.Choices[0]
 
-		// Tool call found - execute it
-		logger.Info(fmt.Sprintf("Tool call detected: %s", toolName))
-		logger.Info(fmt.Sprintf("Tool parameters: %v", params))
+		// Check if response contains a function call
+		if choice.FinishReason == "function_call" && choice.Message.FunctionCall != nil {
+			functionCall := choice.Message.FunctionCall
+			logger.Info(fmt.Sprintf("Function call detected: %s", functionCall.Name))
+			logger.Info(fmt.Sprintf("Function arguments: %s", functionCall.Arguments))
 
-		// Call MCP tool
-		ctx := context.Background()
-		toolResult, err := mcpManager.CallTool(ctx, toolName, params)
-		if err != nil {
-			logger.LogError(err, fmt.Sprintf("Failed to execute tool %s", toolName))
-			// Add error message to conversation history
-			errorMsg := fmt.Sprintf("Error executing tool %s: %v", toolName, err)
+			// Parse function arguments
+			var params map[string]interface{}
+			if functionCall.Arguments != "" {
+				if err := json.Unmarshal([]byte(functionCall.Arguments), &params); err != nil {
+					logger.LogError(err, "Failed to parse function arguments")
+					// Add error message to conversation history
+					errorMsg := fmt.Sprintf("Error parsing function arguments for %s: %v", functionCall.Name, err)
+					messages = append(messages,
+						api.Message{Role: "assistant", Content: "", FunctionCall: functionCall},
+						api.Message{Role: "function", Content: errorMsg, Name: functionCall.Name},
+					)
+					continue
+				}
+			} else {
+				params = make(map[string]interface{})
+			}
+
+			// Call MCP tool
+			ctx := context.Background()
+			toolResult, err := mcpManager.CallTool(ctx, functionCall.Name, params)
+			if err != nil {
+				logger.LogError(err, fmt.Sprintf("Failed to execute function %s", functionCall.Name))
+				// Add error message to conversation history
+				errorMsg := fmt.Sprintf("Error executing function %s: %v", functionCall.Name, err)
+				messages = append(messages,
+					api.Message{Role: "assistant", Content: "", FunctionCall: functionCall},
+					api.Message{Role: "function", Content: errorMsg, Name: functionCall.Name},
+				)
+				continue
+			}
+
+			// Format tool result as JSON string
+			toolResultJSON, err := json.Marshal(toolResult)
+			if err != nil {
+				logger.LogError(err, "Failed to marshal function result to JSON")
+				toolResultJSON = []byte(fmt.Sprintf("%v", toolResult))
+			}
+
+			// Add assistant message (with function call) and function result to conversation history
 			messages = append(messages,
-				api.Message{Role: "assistant", Content: response},
-				api.Message{Role: "tool", Content: errorMsg},
+				api.Message{Role: "assistant", Content: "", FunctionCall: functionCall},
+				api.Message{Role: "function", Content: string(toolResultJSON), Name: functionCall.Name},
 			)
+
+			logger.Info(fmt.Sprintf("Function %s executed successfully, result added to conversation", functionCall.Name))
 			continue
 		}
 
-		// Format tool result as JSON string
-		toolResultJSON, err := json.Marshal(toolResult)
-		if err != nil {
-			logger.LogError(err, "Failed to marshal tool result to JSON")
-			toolResultJSON = []byte(fmt.Sprintf("%v", toolResult))
-		}
-
-		// Add assistant message (with tool call) and tool result to conversation history
-		messages = append(messages,
-			api.Message{Role: "assistant", Content: response},
-			api.Message{Role: "tool", Content: string(toolResultJSON)},
-		)
-
-		logger.Info(fmt.Sprintf("Tool %s executed successfully, result added to conversation", toolName))
+		// No function call - this is the final answer
+		logger.Info(fmt.Sprintf("No function call in iteration %d, returning final answer", iteration+1))
+		return choice.Message.Content, nil
 	}
 
 	// If we reach here, we've exceeded max iterations
-	return "", fmt.Errorf("maximum tool calling iterations (%d) exceeded", maxIterations)
+	return "", fmt.Errorf("maximum function calling iterations (%d) exceeded", maxIterations)
 }
 
 // run is the main execution function

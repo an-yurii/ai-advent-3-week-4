@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"gigachat-agent/internal/api"
 	"gigachat-agent/internal/logger"
 )
 
@@ -58,6 +59,32 @@ func (m *Manager) GetTools() []Tool {
 		}
 	}
 	return tools
+}
+
+// GetFunctions converts MCP tools to Gigachat API functions
+func (m *Manager) GetFunctions() []api.Function {
+	tools := m.GetTools()
+	functions := make([]api.Function, 0, len(tools))
+
+	for _, tool := range tools {
+		// Convert input schema to proper JSON schema format
+		parameters := tool.InputSchema
+		if parameters == nil {
+			// Default empty schema
+			parameters = map[string]interface{}{
+				"type":       "object",
+				"properties": map[string]interface{}{},
+			}
+		}
+
+		functions = append(functions, api.Function{
+			Name:        tool.Name,
+			Description: tool.Description,
+			Parameters:  parameters,
+		})
+	}
+
+	return functions
 }
 
 // CallTool calls a tool by its full name (service_tool)

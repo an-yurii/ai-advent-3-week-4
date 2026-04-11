@@ -13,7 +13,7 @@ A command-line utility written in Go for interacting with the Gigachat LLM API. 
 - **Configurable Logging**: Configurable log levels and formats with file output
 - **File Logging**: All requests, responses, and errors are logged to a file with format `<дата-время> <заголовки> <тело>`
 - **Clean Console Output**: Only LLM responses are shown in console, all other output goes to log file
-- **MCP Integration**: Connect to multiple Model Context Protocol (MCP) servers, expose tools to LLM for function calling
+- **MCP Integration**: Connect to multiple Model Context Protocol (MCP) servers, automatically convert tools to Gigachat functions for native function calling
 
 ## MCP Integration
 
@@ -39,14 +39,15 @@ mcp:
 
 ### Usage
 
-When MCP services are configured and enabled, the agent will automatically discover available tools and include them in the system prompt. The LLM can then decide to call tools as needed.
+When MCP services are configured and enabled, the agent will automatically discover available tools and convert them to Gigachat function definitions. These functions are included in the API request via the `functions` field, enabling native function calling.
 
 Example workflow:
 1. Start an MCP server (e.g., todoist-mcp-server)
 2. Run the agent with `--mcp-config mcp-config.yaml`
-3. The agent will list discovered tools in logs
+3. The agent will convert MCP tools to functions and list them in logs
 4. Ask a query that requires tool usage (e.g., "List my Todoist projects")
-5. The LLM will call the appropriate tool and return the result
+5. The LLM will use native function calling with `finish_reason: "function_call"`
+6. The agent executes the function and includes the result in the conversation
 
 ### Supported MCP Servers
 
