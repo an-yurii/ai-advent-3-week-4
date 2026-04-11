@@ -12,6 +12,7 @@ import (
 	"gigachat-agent/internal/api"
 	"gigachat-agent/internal/auth"
 	"gigachat-agent/internal/config"
+	"gigachat-agent/internal/logger"
 	"gigachat-agent/pkg/utils"
 )
 
@@ -22,6 +23,7 @@ var (
 	outputFormat     string
 	verbose          bool
 	configFile       string
+	logFile          string
 )
 
 // rootCmd represents the base command
@@ -47,6 +49,7 @@ func init() {
 	rootCmd.Flags().StringVarP(&outputFormat, "output", "o", "text", "Output format: text or json")
 	rootCmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Enable verbose logging")
 	rootCmd.Flags().StringVarP(&configFile, "config", "c", "", "Path to config file (optional)")
+	rootCmd.Flags().StringVarP(&logFile, "log-file", "l", "gigachat-agent.log", "Path to log file (default: gigachat-agent.log)")
 
 	// Mark required flags
 	rootCmd.MarkFlagRequired("system-prompt")
@@ -54,7 +57,9 @@ func init() {
 
 func main() {
 	if err := Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		// Errors are already logged to the log file
+		// Do not print to console to comply with requirements
+		// Only exit with error code
 		os.Exit(1)
 	}
 }
@@ -62,23 +67,31 @@ func main() {
 // run is the main execution function
 func run(cmd *cobra.Command, args []string) error {
 	// Setup logging
-	setupLogging()
+	if err := setupLogging(); err != nil {
+		// If we can't setup logging, we still need to report error to console
+		return fmt.Errorf("failed to setup logging: %w", err)
+	}
+	defer logger.Close()
 
 	// Load configuration
 	cfg := config.Load()
 	if err := cfg.Validate(); err != nil {
+		// Log error to file (if logger is initialized)
+		logger.LogError(err, "configuration validation failed")
 		return fmt.Errorf("configuration error: %w", err)
 	}
 
 	// Read system prompt
 	systemPrompt, err := utils.ReadSystemPrompt(systemPromptFile)
 	if err != nil {
+		logger.LogError(err, "failed to read system prompt")
 		return fmt.Errorf("failed to read system prompt: %w", err)
 	}
 
 	// Get user query
 	userQuery, err := getUserQuery()
 	if err != nil {
+		logger.LogError(err, "failed to get user query")
 		return fmt.Errorf("failed to get user query: %w", err)
 	}
 
@@ -95,6 +108,7 @@ func run(cmd *cobra.Command, args []string) error {
 	// Get authentication token
 	token, err := tokenManager.GetToken()
 	if err != nil {
+		logger.LogError(err, "authentication failed")
 		return fmt.Errorf("authentication failed: %w", err)
 	}
 
@@ -102,27 +116,34 @@ func run(cmd *cobra.Command, args []string) error {
 	client := api.NewClient(cfg.APIBaseURL, token)
 
 	// Send request to Gigachat API
-	logrus.Info("Sending request to Gigachat API...")
+	logger.Info("Sending request to Gigachat API...")
 	response, err := client.ChatCompletion(systemPrompt, userQuery)
 	if err != nil {
+		logger.LogError(err, "API request failed")
 		return fmt.Errorf("API request failed: %w", err)
 	}
 
-	// Output response
+	// Output response (only LLM response to console)
 	return outputResponse(response)
 }
 
 // setupLogging configures logging based on verbose flag
-func setupLogging() {
+func setupLogging() error {
+	// Determine log level
+	logLevel := "info"
 	if verbose {
-		logrus.SetLevel(logrus.DebugLevel)
-	} else {
-		logrus.SetLevel(logrus.InfoLevel)
+		logLevel = "debug"
 	}
 
-	logrus.SetFormatter(&logrus.TextFormatter{
-		FullTimestamp: true,
-	})
+	// Initialize logger with file
+	if err := logger.InitWithFile(logLevel, logFile); err != nil {
+		return fmt.Errorf("failed to initialize logger: %w", err)
+	}
+
+	// Configure logrus to not output to console (errors will go to log file)
+	logrus.SetOutput(io.Discard)
+
+	return nil
 }
 
 // getUserQuery gets the user query from command line or stdin

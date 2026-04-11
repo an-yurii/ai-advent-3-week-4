@@ -1,7 +1,9 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
+	"gigachat-agent/internal/logger"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -81,6 +83,14 @@ func (c *GigachatClient) ChatCompletion(systemPrompt, userQuery string) (string,
 		MaxTokens:   1000,
 	}
 
+	// Log request
+	requestBody, _ := json.Marshal(request)
+	headers := map[string]string{
+		"Authorization": "Bearer " + c.token,
+		"Content-Type":  "application/json",
+	}
+	logger.LogRequest(headers, string(requestBody))
+
 	// Send request
 	resp, err := c.httpClient.R().
 		SetHeader("Authorization", "Bearer "+c.token).
@@ -91,13 +101,27 @@ func (c *GigachatClient) ChatCompletion(systemPrompt, userQuery string) (string,
 		Post(c.baseURL + "/chat/completions")
 
 	if err != nil {
+		// Log error
+		logger.LogError(err, "API request failed")
 		return "", NewAPIError(ErrorTypeNetwork, "network error", "network_error", 0, err)
+	}
+
+	// Log response headers
+	responseHeaders := make(map[string]string)
+	for k, v := range resp.Header() {
+		if len(v) > 0 {
+			responseHeaders[k] = v[0]
+		}
 	}
 
 	// Check for API errors
 	if resp.IsError() {
 		errorResp, ok := resp.Error().(*ErrorResponse)
+		errorBody := ""
 		if ok && errorResp.Error.Message != "" {
+			errorBodyBytes, _ := json.Marshal(errorResp)
+			errorBody = string(errorBodyBytes)
+			logger.LogResponse(responseHeaders, errorBody)
 			return "", NewAPIError(
 				mapErrorType(resp.StatusCode()),
 				errorResp.Error.Message,
@@ -107,6 +131,8 @@ func (c *GigachatClient) ChatCompletion(systemPrompt, userQuery string) (string,
 			)
 		}
 
+		errorBody = fmt.Sprintf("Status: %d, Body: %s", resp.StatusCode(), resp.String())
+		logger.LogResponse(responseHeaders, errorBody)
 		return "", NewAPIError(
 			mapErrorType(resp.StatusCode()),
 			fmt.Sprintf("API request failed with status %d", resp.StatusCode()),
@@ -119,8 +145,13 @@ func (c *GigachatClient) ChatCompletion(systemPrompt, userQuery string) (string,
 	// Extract response
 	result, ok := resp.Result().(*ChatCompletionResponse)
 	if !ok || len(result.Choices) == 0 {
+		logger.LogResponse(responseHeaders, "Invalid response format")
 		return "", NewAPIError(ErrorTypeClient, "invalid response format", "invalid_response", 0, nil)
 	}
+
+	// Log successful response
+	responseBody, _ := json.Marshal(result)
+	logger.LogResponse(responseHeaders, string(responseBody))
 
 	return result.Choices[0].Message.Content, nil
 }

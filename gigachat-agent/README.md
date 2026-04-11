@@ -10,7 +10,9 @@ A command-line utility written in Go for interacting with the Gigachat LLM API. 
 - **Multiple Output Formats**: Supports text and JSON output formats
 - **Token Caching**: Caches authentication tokens to reduce API calls
 - **Comprehensive Error Handling**: Detailed error messages and appropriate exit codes
-- **Configurable Logging**: Configurable log levels and formats
+- **Configurable Logging**: Configurable log levels and formats with file output
+- **File Logging**: All requests, responses, and errors are logged to a file with format `<дата-время> <заголовки> <тело>`
+- **Clean Console Output**: Only LLM responses are shown in console, all other output goes to log file
 
 ## Installation
 
@@ -93,6 +95,7 @@ Usage:
 Flags:
   -c, --config string          Path to config file (optional)
   -h, --help                   help for gigachat
+  -l, --log-file string        Path to log file (default: gigachat-agent.log)
   -o, --output string          Output format: text or json (default "text")
   -q, --query string           User query (optional, can be read from stdin)
   -s, --system-prompt string   Path to system prompt file (required)
@@ -127,6 +130,19 @@ gigachat --system-prompt system_prompt.txt --query "Hello" --output json
 
 ```bash
 gigachat --system-prompt system_prompt.txt --query "Hello" --verbose
+```
+
+### File Logging
+
+```bash
+# Log to default file (gigachat-agent.log in current directory)
+gigachat --system-prompt system_prompt.txt --query "Hello" --log-file gigachat-agent.log
+
+# Log to custom file
+gigachat --system-prompt system_prompt.txt --query "Hello" --log-file /var/log/gigachat.log
+
+# Combine with verbose logging
+gigachat --system-prompt system_prompt.txt --query "Hello" --verbose --log-file debug.log
 ```
 
 ### With Configuration File

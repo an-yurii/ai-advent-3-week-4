@@ -1,13 +1,16 @@
 package logger
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/sirupsen/logrus"
 )
 
 // Logger is the application logger
 var Logger *logrus.Logger
+var logFile *os.File
 
 // Init initializes the logger with the specified level and format
 func Init(level, format string) error {
@@ -20,7 +23,7 @@ func Init(level, format string) error {
 	}
 	Logger.SetLevel(logLevel)
 
-	// Set output
+	// Set output to stderr (default)
 	Logger.SetOutput(os.Stderr)
 
 	// Set formatter
@@ -38,6 +41,98 @@ func Init(level, format string) error {
 	}
 
 	return nil
+}
+
+// InitWithFile initializes the logger to write to a file with custom format
+func InitWithFile(level, filePath string) error {
+	// Create directory if it doesn't exist
+	dir := filepath.Dir(filePath)
+	if dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return fmt.Errorf("failed to create log directory: %w", err)
+		}
+	}
+
+	// Open log file in append mode
+	file, err := os.OpenFile(filePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return fmt.Errorf("failed to open log file: %w", err)
+	}
+
+	logFile = file
+
+	// Create a new logger instance for file output
+	Logger = logrus.New()
+
+	// Set log level
+	logLevel, err := logrus.ParseLevel(level)
+	if err != nil {
+		logLevel = logrus.InfoLevel
+	}
+	Logger.SetLevel(logLevel)
+
+	// Set output to file only (not console)
+	Logger.SetOutput(file)
+
+	// Set custom formatter for file logging
+	Logger.SetFormatter(&logrus.TextFormatter{
+		FullTimestamp:   true,
+		TimestampFormat: "2006-01-02 15:04:05",
+		DisableColors:   true,
+	})
+
+	return nil
+}
+
+// Close closes the log file
+func Close() error {
+	if logFile != nil {
+		return logFile.Close()
+	}
+	return nil
+}
+
+// LogRequest logs an API request with the specified format: <дата-время> <содержимое заголовка> <содержимое тела запроса>
+func LogRequest(headers map[string]string, body string) {
+	if Logger == nil {
+		return
+	}
+
+	headersStr := fmt.Sprintf("%v", headers)
+
+	Logger.WithFields(logrus.Fields{
+		"type":    "request",
+		"headers": headersStr,
+		"body":    body,
+	}).Info("API Request")
+}
+
+// LogResponse logs an API response with the specified format
+func LogResponse(headers map[string]string, body string) {
+	if Logger == nil {
+		return
+	}
+
+	headersStr := fmt.Sprintf("%v", headers)
+
+	Logger.WithFields(logrus.Fields{
+		"type":    "response",
+		"headers": headersStr,
+		"body":    body,
+	}).Info("API Response")
+}
+
+// LogError logs an error with the specified format
+func LogError(err error, context string) {
+	if Logger == nil {
+		return
+	}
+
+	Logger.WithFields(logrus.Fields{
+		"type":    "error",
+		"context": context,
+		"error":   err.Error(),
+	}).Error("Error occurred")
 }
 
 // Debug logs a debug message
